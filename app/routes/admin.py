@@ -2,9 +2,11 @@
 import logging
 from datetime import datetime, timezone
 from flask import Blueprint, render_template, request as flask_request, redirect, url_for, flash, current_app, session
+from urllib.parse import urlsplit
 import requests as http_requests
 from app import db
 from pdhc_keyauth import login_required
+from pdhc_keyauth.security import validate_csrf
 from app.models.assignment import Assignment
 from app.models.questionnaire_response import QuestionnaireResponse
 from app.models.api_key import ApiKey
@@ -13,6 +15,34 @@ from sqlalchemy import func
 logger = logging.getLogger(__name__)
 
 admin_bp = Blueprint('admin', __name__)
+
+
+@admin_bp.before_request
+def _csrf_protect():
+    """DEBT-51: every state-changing request to 1177's own session-authenticated
+    forms (submit, archive, API key create/revoke/delete, cleanup) must carry
+    the session's CSRF token (field `keyauth_csrf_token` or `X-CSRF-Token`).
+    Checked in constant time by pdhc_keyauth; missing/wrong token -> 400."""
+    if flask_request.method in ('POST', 'PUT', 'PATCH', 'DELETE'):
+        validate_csrf()
+
+
+def _safe_local_redirect_target(target, fallback):
+    """Return `target` only if it is a same-origin relative path, else `fallback`.
+
+    Accepts the Referer as either a path or an absolute URL on this host; the
+    result is always a path starting with a single '/'.
+    """
+    if not target:
+        return fallback
+    parsed = urlsplit(target)
+    if parsed.scheme or parsed.netloc:
+        if parsed.scheme not in ('http', 'https') or parsed.netloc != flask_request.host:
+            return fallback
+    path = parsed.path or ''
+    if not path.startswith('/') or path.startswith('//') or '\\' in path:
+        return fallback
+    return path + ('?' + parsed.query if parsed.query else '')
 
 
 @admin_bp.route('/')
@@ -68,7 +98,8 @@ def archive_assignment(guid):
     db.session.commit()
     label = 'archived' if assignment.archived else 'unarchived'
     flash(f'Assignment {label}.', 'success')
-    return redirect(flask_request.referrer or url_for('admin.assignments_list'))
+    fallback = url_for('admin.assignments_list')
+    return redirect(_safe_local_redirect_target(flask_request.referrer, fallback))
 
 
 @admin_bp.route('/assignments/<guid>')
@@ -386,8 +417,14 @@ def api_key_create():
     )
     db.session.add(key_obj)
     db.session.commit()
-    flash(f'API key "{name}" created. Copy it now — it will not be shown again: {raw_key}', 'success')
-    return redirect(url_for('admin.api_keys_list'))
+    # DEBT-53: never put the raw key in flash() (it would sit in the signed,
+    # client-readable session cookie). Render it once in this response only.
+    keys = ApiKey.query.order_by(ApiKey.created_at.desc()).all()
+    resp = current_app.make_response(render_template(
+        'api_keys.html', keys=keys, new_key_name=name, new_raw_key=raw_key,
+    ))
+    resp.headers['Cache-Control'] = 'no-store'
+    return resp
 
 
 @admin_bp.route('/settings/api-keys/<int:key_id>/revoke', methods=['POST'])

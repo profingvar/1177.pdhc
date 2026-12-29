@@ -73,6 +73,7 @@
           <td class="monospace">{{ a.completed_at|local if a.completed_at else '—' }}</td>
           <td>
             <form method="post" action="{{ url_for('admin.archive_assignment', guid=a.assignment_guid) }}" style="display:inline;">
+              <input type="hidden" name="{{ keyauth_csrf_field }}" value="{{ keyauth_csrf_token() }}">
               <button type="submit" class="btn btn-secondary btn-sm" title="{{ 'Unarchive' if a.archived else 'Archive' }}">
                 <i data-lucide="{{ 'archive-restore' if a.archived else 'archive' }}"></i>
               </button>

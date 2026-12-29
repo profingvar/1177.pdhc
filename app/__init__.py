@@ -4,7 +4,8 @@ from zoneinfo import ZoneInfo
 from flask import Flask, jsonify
 from flask_sqlalchemy import SQLAlchemy
 from flask_cors import CORS
-from app.config import Config
+from werkzeug.middleware.proxy_fix import ProxyFix
+from app.config import Config, config_problems
 
 db = SQLAlchemy()
 
@@ -23,6 +24,20 @@ def _format_local(value, fmt='%Y-%m-%d %H:%M'):
 def create_app(config_class=Config):
     app = Flask(__name__)
     app.config.from_object(config_class)
+
+    # INV-04 / DEBT-50: fail closed. Refuse to boot with empty or placeholder
+    # secrets or the default DATABASE_URL outside TESTING / APP_ENV=development.
+    problems = config_problems(app.config)
+    if problems:
+        raise RuntimeError(
+            'Refusing to start 1177.pdhc with an unsafe configuration: '
+            + '; '.join(problems)
+            + '. Set real values in .env (or APP_ENV=development for local work).'
+        )
+
+    # Behind the host's reverse proxy (one hop): trust X-Forwarded-For/Proto/Host
+    # so url_for(_external), request.host and request.scheme are correct.
+    app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
 
     db.init_app(app)
     CORS(app, origins=app.config.get('ALLOWED_ORIGINS', ['*']))

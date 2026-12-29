@@ -92,7 +92,13 @@ def inbound():
             pass
 
     # --- Create one assignment per Questionnaire ---
+    # DEBT-53: idempotent on (request_guid, form_guid). A redelivered
+    # ServiceRequest returns the assignments it already produced instead of
+    # duplicating them. Without a request_guid there is nothing to key on, so
+    # behaviour is unchanged (always create).
     created = []
+    existing = []
+    seen_form_guids = set()
     for q in questionnaires:
         form_guid = q.get('id', '')
         if not form_guid:
@@ -108,6 +114,17 @@ def inbound():
         except (ValueError, TypeError):
             form_version = 1
 
+        if request_guid:
+            if form_guid in seen_form_guids:
+                continue
+            seen_form_guids.add(form_guid)
+            prior = Assignment.query.filter_by(
+                request_guid=request_guid, form_guid=form_guid,
+            ).first()
+            if prior is not None:
+                existing.append(prior)
+                continue
+
         assignment = Assignment(
             patient_guid=patient_guid,
             form_guid=form_guid,
@@ -122,10 +139,17 @@ def inbound():
         db.session.add(assignment)
         created.append(assignment)
 
-    if not created:
+    if not created and not existing:
         abort(400, description='No valid Questionnaire resources found in contained')
 
-    db.session.commit()
+    if created:
+        db.session.commit()
+
+    if existing:
+        logger.info(
+            'Webhook: ServiceRequest %s redelivered; %d assignment(s) already exist',
+            request_guid, len(existing),
+        )
 
     logger.info(
         'Webhook: created %d assignment(s) from ServiceRequest %s for patient %s',
@@ -137,5 +161,6 @@ def inbound():
         'service_request_id': request_guid,
         'patient_guid': patient_guid,
         'assignments_created': len(created),
-        'assignments': [a.to_summary() for a in created],
-    }), 201
+        'assignments_existing': len(existing),
+        'assignments': [a.to_summary() for a in created + existing],
+    }), (201 if created else 200)

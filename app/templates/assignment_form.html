@@ -357,7 +357,9 @@
     {% endif %}
 
   {% else %}
-    <form method="post" action="{{ url_for('admin.assignment_submit', guid=assignment.assignment_guid) }}">
+    <form method="post" action="{{ url_for('admin.assignment_submit', guid=assignment.assignment_guid) }}"
+          onsubmit="return confirm('Submit this response? It cannot be changed afterwards.');">
+      <input type="hidden" name="{{ keyauth_csrf_field }}" value="{{ keyauth_csrf_token() }}">
       {% for item in items %}
         {{ render_item(item, answer_lookup, false, 0, item_meta) }}
       {% endfor %}

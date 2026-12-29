@@ -10,8 +10,9 @@ class TestConfig(Config):
     API_KEY = 'test-api-key'
     BOOTSTRAP_ADMIN_USER = 'admin'
     BOOTSTRAP_ADMIN_PASSWORD = 'testpass'
-    GATEKEEPER_URL = 'https://gatekeeper.pdhc.se'
-    GATEKEEPER_TOKEN = ''
+    # CSRF is exercised explicitly (with the check switched on) in
+    # tests/test_qc_1177_hardening.py; the older route tests post bare forms.
+    KEYAUTH_CSRF_ENABLED = False
 
 
 @pytest.fixture(scope='session')
@@ -60,3 +61,12 @@ def logged_in_client(client, db):
     with client.session_transaction() as sess:
         sess['keyauth_user'] = payload
     return client
+
+
+@pytest.fixture
+def csrf_on(app):
+    """Switch CSRF checks on for one test (read per request by pdhc_keyauth)."""
+    previous = app.config.get('KEYAUTH_CSRF_ENABLED')
+    app.config['KEYAUTH_CSRF_ENABLED'] = True
+    yield
+    app.config['KEYAUTH_CSRF_ENABLED'] = previous

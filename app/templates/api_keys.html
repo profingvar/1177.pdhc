@@ -12,6 +12,14 @@
   </a>
 </div>
 
+{% if new_raw_key %}
+<div class="flash flash-success" role="status">
+  <p>API key <strong>{{ new_key_name }}</strong> created. Copy it now — it will not be shown again.</p>
+  <label for="new-raw-key">New key</label>
+  <input type="text" id="new-raw-key" class="form-control monospace" value="{{ new_raw_key }}" readonly autocomplete="off" onfocus="this.select()">
+</div>
+{% endif %}
+
 <div style="display:grid; grid-template-columns: 2fr 1fr; gap:1.25rem; align-items:start;">
 
   <!-- Key list -->
@@ -46,11 +54,13 @@
             {% if k.is_active %}
             <form method="POST" action="{{ url_for('admin.api_key_revoke', key_id=k.id) }}"
                   onsubmit="return confirm('Revoke key {{ k.name }}?');">
+              <input type="hidden" name="{{ keyauth_csrf_field }}" value="{{ keyauth_csrf_token() }}">
               <button type="submit" class="btn btn-sm btn-secondary">Revoke</button>
             </form>
             {% endif %}
             <form method="POST" action="{{ url_for('admin.api_key_delete', key_id=k.id) }}"
                   onsubmit="return confirm('Permanently delete key {{ k.name }}?');">
+              <input type="hidden" name="{{ keyauth_csrf_field }}" value="{{ keyauth_csrf_token() }}">
               <button type="submit" class="btn btn-sm btn-danger">Delete</button>
             </form>
           </td>
@@ -66,13 +76,14 @@
   <div class="card">
     <h2>New key</h2>
     <form method="POST" action="{{ url_for('admin.api_key_create') }}">
+      <input type="hidden" name="{{ keyauth_csrf_field }}" value="{{ keyauth_csrf_token() }}">
       <div class="form-group">
-        <label>Name / description</label>
-        <input type="text" name="name" class="form-control" required placeholder="e.g. request.pdhc push">
+        <label for="api-key-name">Name / description</label>
+        <input type="text" id="api-key-name" name="name" class="form-control" required placeholder="e.g. request.pdhc push">
       </div>
       <div class="form-group">
-        <label>Scope</label>
-        <select name="scope" class="form-control">
+        <label for="api-key-scope">Scope</label>
+        <select id="api-key-scope" name="scope" class="form-control">
           <option value="webhook">webhook</option>
           <option value="read">read</option>
           <option value="write">write</option>

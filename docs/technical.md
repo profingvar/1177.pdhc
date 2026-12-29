@@ -41,7 +41,11 @@ https://www.pdhc.se` (so services.html can read it).
 `Patient` + each `Questionnaire`, strip the `questionnaire-` id prefix, and
 create **one Assignment per Questionnaire** (`pending`). 201 with the created
 assignments; 400 if no Questionnaire is inlined (request.pdhc must resolve it
-from plan.pdhc first).
+from plan.pdhc first). **Idempotent** on (`request_guid`, `form_guid`) (DEBT-53):
+a redelivery creates nothing and returns 200 with the existing assignments
+(`assignments_created: 0`, `assignments_existing: n`); a partial redelivery
+creates only the new forms (201). App-level check, no DB unique constraint
+yet (two truly concurrent deliveries could still race).
 
 **Assignments REST** (`routes/assignments.py`, `@require_api_key`):
 
@@ -59,8 +63,15 @@ form; auto pending→opened; read-only once terminal), `/assignments/<guid>/subm
 `/settings/cleanup*` (bulk delete guarded by `confirm=DELETE`). Login/keys via
 `pdhc_keyauth` (`/login`, `/logout`, `/keyauth/*`).
 
-*Not live:* `routes/inbound.py` (`/inbound/push`) exists but its blueprint is
-**not registered** — dead code, ignore.
+Every admin `POST` is **CSRF-checked** (DEBT-51) by a blueprint
+`before_request` calling `pdhc_keyauth.security.validate_csrf`: forms carry
+the hidden field `keyauth_csrf_token` (or header `X-CSRF-Token`); missing or
+wrong token → 400. The archive action redirects back only to a same-origin
+relative path (no open redirect). A newly created webhook API key is rendered
+once in the response (`Cache-Control: no-store`), never put in `flash()`.
+
+The dead, unregistered `routes/inbound.py` (`/inbound/push`) was removed
+2026-12-29 (DEBT-53).
 
 ## 3. Data model (`app/models/`)
 
@@ -98,7 +109,12 @@ Plus the shared `pdhc_keyauth` tables: `keyauth_users`, `keyauth_keys`,
   First admin bootstrapped from `BOOTSTRAP_ADMIN_USER` /
   `BOOTSTRAP_ADMIN_PASSWORD`.
 - **Service-to-service** (webhook + REST) — `X-API-Key`, checked against the
-  config `API_KEY` then hashed `api_keys` records (scoped, revocable).
+  config `API_KEY` in constant time (`hmac.compare_digest`, UTF-8; empty key
+  never matches) then hashed `api_keys` records (scoped, revocable).
+- **`pdhc_keyauth` version** — requires commit `723b396` or later
+  (`pdhc_keyauth/security.py`). Dev/test: `requirements-keyauth.txt` (private
+  repo, needs GitHub credentials). Docker: vendored `./pdhc_keyauth` directory
+  in the build context; the Dockerfile fails the build if it is older.
 - **Outbound to gateway** — `X-Provider-Token` (PAT) + the carried
   `grant_token`. Org/contract are no longer sent on the report; the gateway
   derives org from the PAT and contract from the grant.
@@ -107,9 +123,7 @@ Plus the shared `pdhc_keyauth` tables: `keyauth_users`, `keyauth_keys`,
 
 ## 6. Config & deployment
 
-`.env` (see `.env.example` — but note the app reads **`GATEWAY_URL`**
-(default `https://gateway.pdhc.se`) and **`GATEWAY_PROVIDER_TOKEN`**, whereas
-the example file still lists stale `GATEKEEPER_*` names):
+`.env` (see `.env.example`; mode 600, never committed):
 
 ```
 DATABASE_URL=postgresql+psycopg://forms_user:…@localhost:9037/forms_1177
@@ -117,21 +131,41 @@ API_KEY=<service webhook key>
 SECRET_KEY / ALLOWED_ORIGINS
 GATEWAY_URL=https://gateway.pdhc.se   GATEWAY_PROVIDER_TOKEN=<PAT>
 BOOTSTRAP_ADMIN_USER / BOOTSTRAP_ADMIN_PASSWORD
+KEYAUTH_INTERNAL_SERVICE_KEY=<>= 16 chars, else keyauth internal API is 503>
+APP_ENV=production   (development relaxes the boot guards; FLASK_ENV does not)
 ```
 
-Deploy: `docker-compose.yml` runs Postgres 16 only (`forms_1177_db`, volume
-`forms_1177_data`, `127.0.0.1:9037`). App runs under gunicorn via `start.sh` /
-`safe_restart.sh` (bind `127.0.0.1:9036`, 2 workers, timeout 30, daemon, PID
-file, `OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES` for macOS). `safe_restart.sh`
+**Fail-closed boot (INV-04, DEBT-50):** `create_app()` raises unless
+`TESTING` or `APP_ENV=development`, if `SECRET_KEY`, `API_KEY` or
+`BOOTSTRAP_ADMIN_PASSWORD` is empty or a known placeholder (`dev-secret-key`,
+`dev-api-key`, `change-me*`, …) or `DATABASE_URL` is unset/the default. The
+app is wrapped in `ProxyFix(x_for=1, x_proto=1, x_host=1)` (one proxy hop).
+
+Deploy (DEBT-52, committed from the live mac-mini copy 2026-12-29):
+`docker-compose.yml` runs `forms_1177_db` (Postgres 16, volume
+`forms_1177_data`, `127.0.0.1:9037`, `pg_isready` healthcheck) and
+`forms_1177_app` (`build: .`, `env_file: .env`, `127.0.0.1:9036`). Both read
+`${DB_PASSWORD:?DB_PASSWORD must be set}`, so compose refuses to start without
+it. `Dockerfile`: `python:3.12-slim`, gunicorn `0.0.0.0:9036` inside the
+container, 2 workers, timeout 120. `.dockerignore` keeps `.env*`, backups,
+`tests/`, `.git/` and local state out of the image. The older bare-metal path
+(`start.sh` / `safe_restart.sh`, gunicorn on the host, timeout 30, PID file,
+`OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES`) is no longer how production runs
+(unverified whether anything still uses it). `safe_restart.sh`
 `pg_dumpall`s to `db_backups/` (keeps last 10) before restarting and runs a
 5-attempt `/api/health` check. nginx (`server_configs/…_ssl`) terminates TLS
 on `1177.pdhc.se` and proxies to `127.0.0.1:9036`.
 
 ## 7. Tests
 
-`tests/test_{webhook,routes,models,assignment_form}.py` (~52 passing) —
-webhook bundle parsing, REST + admin routes, models, and the type-aware form
-rendering/submission.
+`tests/test_{webhook,routes,models,assignment_form,qc_1177_hardening}.py`
+(116 passing 2026-12-29) — webhook bundle parsing and idempotency, REST +
+admin routes, models, type-aware form rendering/submission, boot guards,
+constant-time `X-API-Key`, CSRF on every admin form, safe redirect, one-time
+key display, and the committed Docker/compose/ignore files. `TestConfig` sets
+`KEYAUTH_CSRF_ENABLED = False`; CSRF tests switch it on with the `csrf_on`
+fixture. Install: `pip install -r requirements.txt -r requirements-keyauth.txt pytest`
+(Python 3.12).
 
 ## Port Allocation
 

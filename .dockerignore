@@ -1,0 +1,20 @@
+# Keep secrets, backups, local state and tests out of the image (DEBT-52).
+.env
+.env.*
+.env.bak*
+*.bak*
+*.pre*
+tickets_*.txt
+venv/
+.venv/
+__pycache__/
+*.pyc
+*.pid
+gunicorn.pid
+logs/
+*.log
+db_backups/
+.git/
+.pytest_cache/
+.DS_Store
+tests/

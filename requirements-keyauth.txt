@@ -1,0 +1,4 @@
+# DEBT-51: pdhc_keyauth pinned to commit 723b396 (full SHA). Private repo:
+# needs GitHub credentials (git credential helper / gh auth), so this is for
+# dev and test installs only; the Docker image uses the vendored copy.
+pdhc-keyauth @ git+https://github.com/profingvar/pdhc_keyauth.git@723b396e0d70b26d5a283f5a0d55214a644e0ea7

@@ -40,3 +40,13 @@ bcrypt==5.0.0
 # Pinned at the version this service is ACTUALLY running. The rest of the
 # transitive closure is still loose; this is the one with a known hazard.
 SQLAlchemy==2.0.52
+
+# DEBT-51: pdhc_keyauth is pinned at 723b396 (CSRF, constant-time key checks,
+# fail-closed internal key). It is NOT listed as a direct reference here:
+# github.com/profingvar/pdhc_keyauth is a PRIVATE repo, so the
+# /archive/<sha>.tar.gz URL returns 404 to an unauthenticated pip inside
+# `docker build`, which would break every rebuild.
+#   - Docker image: uses the vendored ./pdhc_keyauth directory in the build
+#     context (COPY . .); the Dockerfile fails the build if it predates 723b396.
+#   - Dev/test machines (with GitHub credentials):
+#       pip install -r requirements.txt -r requirements-keyauth.txt

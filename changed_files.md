@@ -44,3 +44,18 @@ the ONLY live instance of this question. See CLAUDE.md §4.
 2026-11-06: pdhc_keyauth now has a PRIVATE remote,
 github.com/profingvar/pdhc_keyauth, so this service's auth code is backed up
 off this machine for the first time. The symlink is untouched.
+
+2026-12-29 — QC Batch #4 hardening (DEBT-50..53), branch fix/qc-batch4-1177-hardening
+---------------------------------------------------------------------------------
+- app/config.py, app/__init__.py — fail-closed boot guards (placeholder/empty SECRET_KEY, API_KEY, BOOTSTRAP_ADMIN_PASSWORD, default DATABASE_URL refused unless TESTING or APP_ENV=development); ProxyFix(x_for=1, x_proto=1, x_host=1); KEYAUTH_INTERNAL_SERVICE_KEY in Config.
+- app/routes/auth.py — X-API-Key vs API_KEY compared with UTF-8 hmac.compare_digest; empty never matches.
+- app/routes/admin.py — CSRF (pdhc_keyauth.security.validate_csrf) on every admin POST; same-origin-only archive redirect; new API key rendered once (no-store), not flashed.
+- app/routes/webhook.py — POST /api/webhook/inbound idempotent on (request_guid, form_guid).
+- app/routes/inbound.py — deleted (dead, unregistered).
+- app/templates/{api_keys,cleanup,assignments_list,assignment_form}.html — CSRF hidden fields, <label for>, one-time key box, confirm() on questionnaire submit.
+- app/static/css/pdhc.css — base font 15px (was 12px), :focus-visible rings.
+- Dockerfile, .dockerignore (new, from live mac-mini copy), docker-compose.yml (now includes the app service; ${DB_PASSWORD:?} in both places), .gitignore, .env.example (GATEWAY_*, KEYAUTH_INTERNAL_SERVICE_KEY, APP_ENV; dropped unused GATEKEEPER_*).
+- requirements.txt (pin note), requirements-keyauth.txt (new: pdhc-keyauth @ git+…@723b396 full SHA; private repo).
+- tests/conftest.py (KEYAUTH_CSRF_ENABLED=False, csrf_on fixture), tests/test_qc_1177_hardening.py (new). Suite: 116 passed.
+- docs/technical.md — sections 2, 5, 6, 7 updated.
+

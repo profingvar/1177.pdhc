@@ -1,3 +1,7 @@
+# 1177.pdhc — committed from the live mac-mini copy (DEBT-52, 2026-12-29).
+# Secrets come from .env (mode 600, never committed). Compose refuses to start
+# if DB_PASSWORD is unset. Both ports are bound to loopback only; the host
+# reverse proxy fronts 9036.
 services:
   db:
     image: postgres:16
@@ -11,6 +15,24 @@ services:
     volumes:
       - forms_1177_data:/var/lib/postgresql/data
     restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U forms_user -d forms_1177"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  app:
+    build: .
+    container_name: forms_1177_app
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATABASE_URL: postgresql+psycopg://forms_user:${DB_PASSWORD:?DB_PASSWORD must be set}@db:5432/forms_1177
+    ports:
+      - "127.0.0.1:9036:9036"
+    depends_on:
+      db:
+        condition: service_healthy
 
 volumes:
   forms_1177_data:
